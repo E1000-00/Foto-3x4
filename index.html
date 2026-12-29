@@ -6,6 +6,21 @@
 </head>
 <body>
   <h1>Gerador de foto 3x4</h1>
-<p>Em breve você poderá enviar uma foto aqui.</p>
+  <p>Escolha uma foto do seu computador:</p>
+
+  <input type="file" id="escolherFoto" accept="image/*">
+  <br><br>
+  <img id="previa" alt="Prévia da foto" style="max-width: 300px;">
+
+  <script>
+    const campo = document.getElementById("escolherFoto");
+    const previa = document.getElementById("previa");
+
+    campo.addEventListener("change", function () {
+      const arquivo = campo.files[0];
+      if (!arquivo) return;
+      previa.src = URL.createObjectURL(arquivo);
+    });
+  </script>
 </body>
 </html>
