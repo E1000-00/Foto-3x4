@@ -2,25 +2,103 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Foto 3x4</title>
 </head>
 <body>
   <h1>Gerador de foto 3x4</h1>
-  <p>Escolha uma foto do seu computador:</p>
+  <p>Folha de 10 x 15 cm com fotos de 2,9 x 4 cm.</p>
 
-  <input type="file" id="escolherFoto" accept="image/*">
+  <p>Foto 1 (fileira de cima):</p>
+  <input type="file" id="foto1" accept="image/*">
+
+  <p>Foto 2 (fileira de baixo, opcional):</p>
+  <input type="file" id="foto2" accept="image/*">
+
   <br><br>
-  <img id="previa" alt="Prévia da foto" style="max-width: 300px;">
+  <canvas id="folha" width="1772" height="1181"
+          style="border: 1px solid #999; max-width: 100%;"></canvas>
+  <br><br>
+  <button id="baixar">Baixar folha 10x15</button>
 
   <script>
-    const campo = document.getElementById("escolherFoto");
-    const previa = document.getElementById("previa");
+    // 1 cm em pixels, com 300 pontos por polegada (qualidade de impressão)
+    const PX_POR_CM = 300 / 2.54;
 
-    campo.addEventListener("change", function () {
-      const arquivo = campo.files[0];
-      if (!arquivo) return;
-      previa.src = URL.createObjectURL(arquivo);
+    const LARGURA_FOTO = Math.round(2.9 * PX_POR_CM);
+    const ALTURA_FOTO = Math.round(4 * PX_POR_CM);
+    const COLUNAS = 5;
+    const LINHAS = 2;
+
+    const folha = document.getElementById("folha");
+    const ctx = folha.getContext("2d");
+
+    let imagem1 = null;
+    let imagem2 = null;
+
+    function carregar(campo, guardar) {
+      campo.addEventListener("change", function () {
+        const arquivo = campo.files[0];
+        if (!arquivo) return;
+
+        const img = new Image();
+        img.onload = function () {
+          guardar(img);
+          desenharFolha();
+        };
+        img.src = URL.createObjectURL(arquivo);
+      });
+    }
+
+    carregar(document.getElementById("foto1"), function (img) { imagem1 = img; });
+    carregar(document.getElementById("foto2"), function (img) { imagem2 = img; });
+
+    function desenharFoto(imagem, x, y) {
+      const proporcao = LARGURA_FOTO / ALTURA_FOTO;
+      let largura = imagem.width;
+      let altura = imagem.height;
+
+      if (largura / altura > proporcao) {
+        largura = altura * proporcao;
+      } else {
+        altura = largura / proporcao;
+      }
+
+      const origemX = (imagem.width - largura) / 2;
+      const origemY = (imagem.height - altura) / 2;
+
+      ctx.drawImage(imagem, origemX, origemY, largura, altura,
+                    x, y, LARGURA_FOTO, ALTURA_FOTO);
+    }
+
+    function desenharFolha() {
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, folha.width, folha.height);
+
+      if (!imagem1) return;
+
+      const espacoH = (folha.width - COLUNAS * LARGURA_FOTO) / (COLUNAS + 1);
+      const espacoV = (folha.height - LINHAS * ALTURA_FOTO) / (LINHAS + 1);
+
+      for (let linha = 0; linha < LINHAS; linha++) {
+        const imagem = (linha === 1 && imagem2) ? imagem2 : imagem1;
+
+        for (let coluna = 0; coluna < COLUNAS; coluna++) {
+          const x = espacoH + coluna * (LARGURA_FOTO + espacoH);
+          const y = espacoV + linha * (ALTURA_FOTO + espacoV);
+          desenharFoto(imagem, x, y);
+        }
+      }
+    }
+
+    document.getElementById("baixar").addEventListener("click", function () {
+      const link = document.createElement("a");
+      link.download = "folha-10x15.png";
+      link.href = folha.toDataURL("image/png");
+      link.click();
     });
+
+    desenharFolha();
   </script>
 </body>
 </html>
