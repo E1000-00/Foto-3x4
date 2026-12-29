@@ -33,6 +33,8 @@
 
   <script type="module">
     import { removeBackground } from "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/dist/index.mjs";
+    // NOVO: IA que acha o rosto
+    import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs";
 
     // 1 cm em pixels, com 300 pontos por polegada (qualidade de impressão)
     const PX_POR_CM = 300 / 2.54;
@@ -42,6 +44,12 @@
     const COLUNAS = 5;
     const LINHAS = 2;
     const ESPACO_FILEIRAS = Math.round(0.8 * PX_POR_CM);
+
+    // NOVO: regras do enquadramento (pode ajustar!)
+    // Quanto da altura da foto a cabeça ocupa (0.62 = 62%)
+    const PROPORCAO_CABECA = 0.62;
+    // Folga entre o topo da foto e o topo da cabeça (0.06 = 6% da altura)
+    const MARGEM_TOPO = 0.06;
 
     const folha = document.getElementById("folha");
     const ctx = folha.getContext("2d");
@@ -59,7 +67,6 @@
       });
     }
 
-    // Pega a pessoa sem fundo (transparente) e coloca sobre um fundo branco
     function colarNoBranco(img) {
       const c = document.createElement("canvas");
       c.width = img.width;
@@ -71,19 +78,104 @@
       return c;
     }
 
+    // NOVO: procura a primeira linha da imagem onde já existe pessoa (topo da cabeça)
+    function acharTopoDaCabeca(img) {
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const cx = c.getContext("2d", { willReadFrequently: true });
+      cx.drawImage(img, 0, 0);
+      const dados = cx.getImageData(0, 0, c.width, c.height).data;
+
+      for (let y = 0; y < c.height; y++) {
+        let encontrados = 0;
+        for (let x = 0; x < c.width; x++) {
+          const transparencia = dados[(y * c.width + x) * 4 + 3];
+          if (transparencia > 128) encontrados++;
+          if (encontrados >= 5) return y;
+        }
+      }
+      return 0;
+    }
+
+    // NOVO: carrega a IA do rosto só na primeira vez que for usada
+    let detectorRosto = null;
+    async function obterDetectorRosto() {
+      if (detectorRosto) return detectorRosto;
+
+      const arquivos = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm"
+      );
+      detectorRosto = await FaceLandmarker.createFromOptions(arquivos, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+        },
+        runningMode: "IMAGE",
+        numFaces: 1
+      });
+      return detectorRosto;
+    }
+
+    // NOVO: acha o rosto e devolve o centro horizontal e a posição do queixo
+    async function acharRosto(imagem) {
+      const detector = await obterDetectorRosto();
+      const resultado = detector.detect(imagem);
+      if (resultado.faceLandmarks.length === 0) return null;
+
+      const pontos = resultado.faceLandmarks[0];
+      // Pontos 234 e 454 = laterais do rosto, 152 = queixo
+      const centroX = ((pontos[234].x + pontos[454].x) / 2) * imagem.width;
+      const queixoY = pontos[152].y * imagem.height;
+      return { centroX: centroX, queixoY: queixoY };
+    }
+
+    // NOVO: recorta no formato 3x4 com a cabeça no tamanho e no lugar certos
+    function recortarFoto(origem, centroX, topoY, queixoY) {
+      const alturaCabeca = queixoY - topoY;
+      const alturaCorte = alturaCabeca / PROPORCAO_CABECA;
+      const larguraCorte = alturaCorte * (LARGURA_FOTO / ALTURA_FOTO);
+
+      const corteX = centroX - larguraCorte / 2;
+      const corteY = topoY - MARGEM_TOPO * alturaCorte;
+      const escala = ALTURA_FOTO / alturaCorte;
+
+      const c = document.createElement("canvas");
+      c.width = LARGURA_FOTO;
+      c.height = ALTURA_FOTO;
+      const cx = c.getContext("2d");
+      cx.fillStyle = "white";
+      cx.fillRect(0, 0, c.width, c.height);
+      cx.imageSmoothingQuality = "high";
+      cx.drawImage(origem,
+                   -corteX * escala, -corteY * escala,
+                   origem.width * escala, origem.height * escala);
+      return c;
+    }
+
     function carregar(campo, guardar) {
       campo.addEventListener("change", async function () {
         const arquivo = campo.files[0];
         if (!arquivo) return;
 
-        aviso.textContent = "Removendo o fundo... Na primeira vez demora, porque baixa o modelo de IA (cerca de 80 MB).";
+      
 
         try {
           const semFundo = await removeBackground(arquivo);
           const img = await carregarImagem(URL.createObjectURL(semFundo));
-          guardar(colarNoBranco(img));
+          const comBranco = colarNoBranco(img);
+
+          aviso.textContent = "Procurando o rosto...";
+          const topoY = acharTopoDaCabeca(img);
+          const rosto = await acharRosto(comBranco);
+
+          if (rosto) {
+            guardar(recortarFoto(comBranco, rosto.centroX, topoY, rosto.queixoY));
+            aviso.textContent = "Pronto!";
+          } else {
+            guardar(comBranco);
+            aviso.textContent = "Não achei um rosto nessa foto, então usei o corte no centro.";
+          }
           desenharFolha();
-          aviso.textContent = "Pronto!";
         } catch (erro) {
           console.error(erro);
           aviso.textContent = "Deu erro. Aperte F12, abra a aba Console e me mande a mensagem em vermelho.";
