@@ -4,6 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Foto 3x4</title>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.bundle.min.mjs",
+      "onnxruntime-web/webgpu": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.webgpu.bundle.min.mjs"
+    }
+  }
+  </script>
 </head>
 <body>
   <h1>Gerador de foto 3x4</h1>
@@ -15,13 +24,16 @@
   <p>Foto 2 (fileira de baixo, opcional):</p>
   <input type="file" id="foto2" accept="image/*">
 
-  <br><br>
+  <p id="aviso"></p>
+
   <canvas id="folha" width="1772" height="1181"
           style="border: 1px solid #999; max-width: 100%;"></canvas>
   <br><br>
   <button id="baixar">Baixar folha 10x15</button>
 
-  <script>
+  <script type="module">
+    import { removeBackground } from "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/dist/index.mjs";
+
     // 1 cm em pixels, com 300 pontos por polegada (qualidade de impressão)
     const PX_POR_CM = 300 / 2.54;
 
@@ -29,24 +41,53 @@
     const ALTURA_FOTO = Math.round(4 * PX_POR_CM);
     const COLUNAS = 5;
     const LINHAS = 2;
+    const ESPACO_FILEIRAS = Math.round(0.8 * PX_POR_CM);
 
     const folha = document.getElementById("folha");
     const ctx = folha.getContext("2d");
+    const aviso = document.getElementById("aviso");
 
     let imagem1 = null;
     let imagem2 = null;
 
+    function carregarImagem(url) {
+      return new Promise(function (resolve, reject) {
+        const img = new Image();
+        img.onload = function () { resolve(img); };
+        img.onerror = reject;
+        img.src = url;
+      });
+    }
+
+    // Pega a pessoa sem fundo (transparente) e coloca sobre um fundo branco
+    function colarNoBranco(img) {
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const cx = c.getContext("2d");
+      cx.fillStyle = "white";
+      cx.fillRect(0, 0, c.width, c.height);
+      cx.drawImage(img, 0, 0);
+      return c;
+    }
+
     function carregar(campo, guardar) {
-      campo.addEventListener("change", function () {
+      campo.addEventListener("change", async function () {
         const arquivo = campo.files[0];
         if (!arquivo) return;
 
-        const img = new Image();
-        img.onload = function () {
-          guardar(img);
+        aviso.textContent = "Removendo o fundo... Na primeira vez demora, porque baixa o modelo de IA (cerca de 80 MB).";
+
+        try {
+          const semFundo = await removeBackground(arquivo);
+          const img = await carregarImagem(URL.createObjectURL(semFundo));
+          guardar(colarNoBranco(img));
           desenharFolha();
-        };
-        img.src = URL.createObjectURL(arquivo);
+          aviso.textContent = "Pronto!";
+        } catch (erro) {
+          console.error(erro);
+          aviso.textContent = "Deu erro. Aperte F12, abra a aba Console e me mande a mensagem em vermelho.";
+        }
       });
     }
 
@@ -77,15 +118,17 @@
 
       if (!imagem1) return;
 
-      const espacoH = (folha.width - COLUNAS * LARGURA_FOTO) / (COLUNAS + 1);
-      const espacoV = (folha.height - LINHAS * ALTURA_FOTO) / (LINHAS + 1);
+      const margemH = (folha.width - COLUNAS * LARGURA_FOTO) / 2;
+      const margemV = (folha.height - LINHAS * ALTURA_FOTO - ESPACO_FILEIRAS) / 2;
 
       for (let linha = 0; linha < LINHAS; linha++) {
-        const imagem = (linha === 1 && imagem2) ? imagem2 : imagem1;
+        if (linha === 1 && !imagem2) continue;
+
+        const imagem = (linha === 0) ? imagem1 : imagem2;
 
         for (let coluna = 0; coluna < COLUNAS; coluna++) {
-          const x = espacoH + coluna * (LARGURA_FOTO + espacoH);
-          const y = espacoV + linha * (ALTURA_FOTO + espacoV);
+          const x = margemH + coluna * LARGURA_FOTO;
+          const y = margemV + linha * (ALTURA_FOTO + ESPACO_FILEIRAS);
           desenharFoto(imagem, x, y);
         }
       }
